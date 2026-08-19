@@ -1,0 +1,40 @@
+name: Check for the static web assets manifest bug (dotnet/aspnetcore#68641)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [test-manifest-bug]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (no cache)
+        run: docker build --no-cache -t app -f Dockerfile .
+
+      - name: Manifest check
+        run: |
+          docker run --rm --entrypoint sh app -c "
+            grep -o '\"Route\":\"[^\"]*site.css[^\"]*\"' /app/RazorStartBootstrapAdmin.staticwebassets.endpoints.json
+          " | tee /tmp/result.txt
+          if grep -q '"Route":"css/site.css"' /tmp/result.txt; then
+            echo "site.css IS in the manifest"
+          else
+            echo "site.css is MISSING from the manifest (bug reproduced)"
+          fi
+
+      - name: Runtime check
+        run: |
+          docker run -d --rm --name runtime -p 8080:8080 app
+          sleep 5
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/css/site.css)
+          echo "GET /css/site.css -> $code"
+          docker stop runtime
+          if [ "$code" = "200" ]; then
+            echo "RESULT: served correctly (200)"
+          else
+            echo "RESULT: bug reproduced (got $code, not 200 — this app's UseStatusCodePagesWithReExecute turns the underlying 404 into a 302 to /Error/404)"
+            exit 1
+          fi
